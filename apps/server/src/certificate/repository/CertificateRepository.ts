@@ -34,13 +34,17 @@ export interface CertificateRepository {
     email: NormalizedEmail,
   ): Certificate | null;
 
-  /** Creates a certificate with a random, unused status index, unless its code is taken or the participant already has one. */
+  /** Returns a random status index that no certificate holds or held, for a certificate about to be created. */
+  findFreeStatusIndex(): number;
+
+  /** Creates a certificate with the given status index or a random unused one, unless its code or index is taken or the participant already has one. */
   create(data: {
     code: CertificateCode;
     courseId: CourseId;
     participantId: ParticipantId;
     templateVersionId: TemplateVersionId;
     issueDate: string;
+    statusIndex?: number;
   }): Result<Certificate, DuplicateModelError>;
 
   /** Updates the given fields of a certificate. */

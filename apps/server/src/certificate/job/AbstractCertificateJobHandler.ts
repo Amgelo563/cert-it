@@ -9,7 +9,6 @@ import {
   type TemplateValues,
   toTemplateFieldValues,
 } from '@cert-it/shared';
-import { PDFDocument } from '@pdfme/pdf-lib';
 import type { Result } from 'better-result';
 import type { Course } from '../../course/Course';
 import type { CredentialSigner } from '../../credential/CredentialSigner';
@@ -21,6 +20,7 @@ import type { TemplateVersion } from '../../template/TemplateVersion';
 import type { CertificateCode } from '../code/CertificateCode';
 import { imageMediaTypeOf } from '../../field/image/ImageExtension';
 import { CertificateRenderer } from '../render/CertificateRenderer';
+import type { PdfAttachment } from '../render/PdfAttachment';
 import type { CertificateJobOutput } from './CertificateJobOutput';
 import type { SkippedParticipant } from './SkippedParticipant';
 
@@ -35,8 +35,8 @@ export type CertificateJobHandlerOptions = {
 
 /** A certificate to render, once its participant and values are known. */
 export type CertificateToRender = {
-  /** Its status list index, or null before the certificate is stored, which leaves its PDF without a credential. */
-  readonly statusIndex: number | null;
+  /** Its status list index, which the credential in its PDF points at. */
+  readonly statusIndex: number;
   readonly participant: Participant;
   readonly code: CertificateCode;
   /** The date to print, as `YYYY-MM-DD`. */
@@ -112,14 +112,9 @@ export abstract class AbstractCertificateJobHandler<
       return { participantId: participant.id, name: participant.name, missing };
     }
 
-    const rendered = await renderer.render(inputs);
-    const pdf =
-      certificate.statusIndex === null
-        ? rendered
-        : await this.attachCredential(rendered, course, {
-            ...certificate,
-            statusIndex: certificate.statusIndex,
-          });
+    const pdf = await renderer.render(inputs, [
+      this.credentialOf(course, certificate),
+    ]);
     await this.dataDirectory.writeFile(
       this.dataDirectory.getCertificatePath(course.id, certificate.code),
       pdf,
@@ -127,45 +122,22 @@ export abstract class AbstractCertificateJobHandler<
     return null;
   }
 
-  /**
-   * Adds the credential to a stored PDF, once its certificate has a status index.
-   *
-   * @throws {Error} If the PDF can't be read, parsed or written.
-   */
-  protected async storeCredential(
+  // as an attached file, so the PDF carries its own proof
+  protected credentialOf(
     course: Course,
-    certificate: CertificateToRender & { readonly statusIndex: number },
-  ): Promise<void> {
-    const path = this.dataDirectory.getCertificatePath(
-      course.id,
-      certificate.code,
-    );
-    const pdf = await this.attachCredential(
-      await readFile(path),
-      course,
-      certificate,
-    );
-    await this.dataDirectory.writeFile(path, pdf);
-  }
-
-  // as an embedded file, so the PDF carries its own proof
-  protected async attachCredential(
-    pdf: Uint8Array,
-    course: Course,
-    certificate: CertificateToRender & { readonly statusIndex: number },
-  ): Promise<Uint8Array> {
+    certificate: CertificateToRender,
+  ): PdfAttachment {
     const jwt = this.credentials.signCertificate({
       certificate,
       course,
       participant: certificate.participant,
     });
-    const document = await PDFDocument.load(pdf, { updateMetadata: false });
-    await document.attach(
-      new TextEncoder().encode(jwt),
-      `${certificate.code}.jwt`,
-      AbstractCertificateJobHandler.CredentialAttachment,
-    );
-    return document.save();
+
+    return {
+      ...AbstractCertificateJobHandler.CredentialAttachment,
+      name: `${certificate.code}.jwt`,
+      content: new TextEncoder().encode(jwt),
+    };
   }
 
   protected valuesOf(

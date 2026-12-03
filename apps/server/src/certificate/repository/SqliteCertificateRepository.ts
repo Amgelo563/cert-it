@@ -30,7 +30,10 @@ import { certificateStatusVersionTable } from './certificateStatusVersionTable';
 import { certificateTable } from './certificateTable';
 import { retiredStatusIndexTable } from './retiredStatusIndexTable';
 
-type NewCertificate = Omit<typeof certificateTable.$inferInsert, 'statusIndex'>;
+type NewCertificate = Omit<
+  typeof certificateTable.$inferInsert,
+  'statusIndex'
+> & { statusIndex?: number };
 
 export class SqliteCertificateRepository
   extends AbstractSqliteRepository<Certificate, typeof certificateTable>
@@ -57,9 +60,7 @@ export class SqliteCertificateRepository
   }
 
   // a random index, so the list shows neither issuance order nor how many are active
-  public override create(
-    data: NewCertificate,
-  ): Result<Certificate, DuplicateModelError> {
+  public findFreeStatusIndex(): number {
     const length = SqliteCertificateRepository.statusListLength(
       this.countStatusIndexes() + 1,
     );
@@ -70,9 +71,30 @@ export class SqliteCertificateRepository
       i++
     ) {
       const statusIndex = randomInt(length);
-      if (this.isStatusIndexTaken(statusIndex)) continue;
+      if (!this.isStatusIndexTaken(statusIndex)) return statusIndex;
+    }
 
-      const created = super.create({ ...data, statusIndex });
+    throw new Error(
+      `No free status index after ${SqliteCertificateRepository.MaxStatusIndexAttempts} tries.`,
+    );
+  }
+
+  public override create(
+    data: NewCertificate,
+  ): Result<Certificate, DuplicateModelError> {
+    if (data.statusIndex !== undefined) {
+      return super.create({ ...data, statusIndex: data.statusIndex });
+    }
+
+    for (
+      let i = 0;
+      i < SqliteCertificateRepository.MaxStatusIndexAttempts;
+      i++
+    ) {
+      const created = super.create({
+        ...data,
+        statusIndex: this.findFreeStatusIndex(),
+      });
       // another process took it in between
       if (created.isErr() && created.error.isOn('statusIndex')) {
         continue;

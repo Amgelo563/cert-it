@@ -31,6 +31,8 @@ export class IssueJobHandler extends AbstractCertificateJobHandler<
 > {
   // codes have 50 random bits, so a few tries always find a free one
   protected static readonly MaxCodeAttempts = 5;
+  // only another process issuing at the same moment can take a picked index
+  protected static readonly MaxStatusIndexAttempts = 3;
 
   protected readonly codes: CertificateCodeGenerator;
 
@@ -116,42 +118,50 @@ export class IssueJobHandler extends AbstractCertificateJobHandler<
     return Result.ok({ rendered, skipped });
   }
 
-  // the file goes first, so a crash leaves an unused file rather than a certificate without one; at worst a PDF without its credential
+  // the file goes first, so a crash leaves an unused file rather than a certificate without one
   protected async issue(
     renderer: CertificateRenderer,
     course: Course,
     templateVersionId: TemplateVersionId,
     data: { participant: Participant; issueDate: string },
   ): Promise<SkippedParticipant | null> {
+    const { certificates } = this.database.getRepositories();
     const code = this.createUnusedCode();
-    const skip = await this.renderAndStore(renderer, course, {
-      ...data,
-      code,
-      statusIndex: null,
-    });
-    if (skip) return skip;
 
-    const created = this.database.getRepositories().certificates.create({
-      code,
-      courseId: course.id,
-      participantId: data.participant.id,
-      templateVersionId,
-      issueDate: data.issueDate,
-    });
-    if (created.isErr()) {
+    for (let i = 0; i < IssueJobHandler.MaxStatusIndexAttempts; i += 1) {
+      // the credential points at the index, so it's picked before rendering
+      const statusIndex = certificates.findFreeStatusIndex();
+      const skip = await this.renderAndStore(renderer, course, {
+        ...data,
+        code,
+        statusIndex,
+      });
+      if (skip) return skip;
+
+      const created = certificates.create({
+        code,
+        courseId: course.id,
+        participantId: data.participant.id,
+        templateVersionId,
+        issueDate: data.issueDate,
+        statusIndex,
+      });
+      if (created.isOk()) return null;
+      // another process took the index while rendering
+      if (created.error.isOn('statusIndex')) continue;
+
       await this.dataDirectory.deleteFile(
         this.dataDirectory.getCertificatePath(course.id, code),
       );
       throw created.error;
     }
 
-    // the credential's status entry needs the index, so it's added once the row exists
-    await this.storeCredential(course, {
-      ...data,
-      code,
-      statusIndex: created.value.statusIndex,
-    });
-    return null;
+    await this.dataDirectory.deleteFile(
+      this.dataDirectory.getCertificatePath(course.id, code),
+    );
+    throw new Error(
+      `No free status index after ${IssueJobHandler.MaxStatusIndexAttempts} renders.`,
+    );
   }
 
   protected createUnusedCode(): CertificateCode {

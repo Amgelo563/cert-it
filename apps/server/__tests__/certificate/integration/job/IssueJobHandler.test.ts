@@ -201,6 +201,46 @@ describe('IssueJobHandler (run)', () => {
     expect(generate).toHaveBeenCalledTimes(2);
   });
 
+  test('GIVEN a status index another process takes while rendering WHEN issuing THEN renders again with another and the credential points at it', async () => {
+    const version = await fixture.templateVersion();
+    const taken = fixture.seed.certificate(
+      fixture.seed.participant(fixture.course),
+      version,
+    );
+    const ana = fixture.seed.participant(fixture.course);
+    const { certificates } = fixture.database.getRepositories();
+    const findFree = vi
+      .spyOn(certificates, 'findFreeStatusIndex')
+      .mockReturnValueOnce(taken.statusIndex);
+
+    const output = (
+      await IssueJobHandler.create(fixture.handlerOptions()).run(
+        issueJob([ana.id]),
+        createContext(),
+      )
+    ).unwrap();
+
+    expect(output).toEqual({ rendered: 1, skipped: [] });
+    expect(findFree).toHaveBeenCalledTimes(2);
+    const issued = certificates.findByParticipant(ana.id)!;
+    expect(issued.statusIndex).not.toBe(taken.statusIndex);
+    const attached = await readPdfCredential(
+      readFileSync(
+        fixture.dataDirectory.getCertificatePath(
+          fixture.course.id,
+          issued.code,
+        ),
+      ),
+    );
+    const { payload } = verifyJwt(
+      attached!.jwt,
+      StubIssuerKeyService.sharedKey().getPublicJwk(),
+    );
+    expect(payload).toMatchObject({
+      credentialStatus: { statusListIndex: String(issued.statusIndex) },
+    });
+  });
+
   test('GIVEN a course without a template WHEN running THEN fails with NoTemplateError', async () => {
     const ana = fixture.seed.participant(fixture.course);
 
