@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { serve } from '@hono/node-server';
@@ -93,6 +94,7 @@ const BenchDir = new URL(fromSource ? './' : '../', import.meta.url);
 const workerPath = fromSource
   ? undefined
   : new URL('../dist/generator.mjs', BenchDir);
+const migrationsFolder = fileURLToPath(new URL('../drizzle', BenchDir));
 
 const mb = (bytes: number) => Math.round(bytes / 1_048_576);
 const rss = () => process.memoryUsage.rss();
@@ -288,6 +290,7 @@ if (args.seed) {
   dataDirectory.start();
   const database = new DatabaseService({
     path: dataDirectory.getDatabasePath(),
+    migrationsFolder,
   });
   database.start();
   const seeded = await seed(database, dataDirectory, basePdfPath);
@@ -331,7 +334,10 @@ const dataDirectory = DataDirectoryService.create({
 });
 const seeded = await seedInChild(dataDirectory.getRoot(), basePdfPath);
 // already migrated by the seeding process
-const database = new DatabaseService({ path: dataDirectory.getDatabasePath() });
+const database = new DatabaseService({
+  path: dataDirectory.getDatabasePath(),
+  migrationsFolder,
+});
 database.start();
 const jobs = new BackgroundJobService({
   database,
