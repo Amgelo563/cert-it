@@ -64,13 +64,13 @@ https://github.com/user-attachments/assets/4f9d577a-980b-464c-aa07-8c8d9377249b
 You need a Linux server with Docker (with Compose) and an nginx that already handles TLS for your domain.
 
 ```bash
-git clone <repo-url> /opt/cert-it
 sudo mkdir -p /srv/cert-it/data /srv/cert-it/config
-sudo cp /opt/cert-it/config.example.yml /srv/cert-it/config/config.yml
-sudo chown -R 1000:1000 /srv/cert-it/data
-# set site.base_url, site.org_name and admin.email in /srv/cert-it/config/config.yml
-cd /opt/cert-it/deploy
-docker compose up -d --build
+cd /srv/cert-it
+sudo curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Amgelo563/cert-it/main/deploy/docker-compose.yml
+sudo curl -fsSLo config/config.yml https://raw.githubusercontent.com/Amgelo563/cert-it/main/config.example.yml
+sudo chown -R 1000:1000 data
+# set site.base_url, site.org_name and admin.email in config/config.yml
+docker compose up -d      # pulls ghcr.io/amgelo563/cert-it
 docker compose logs app   # the first Admin's password is printed once, here
 ```
 
@@ -87,7 +87,7 @@ The [deployment guide](deploy/README.md) covers the rest: other paths, ports and
 and fails if a target is missed. Results in Docker with `--cpus=1 --memory=256m` (2026-12-03):
 
 | Measure                 | Typical base PDF (220 KB) | Large base PDF (2.9 MB) | Target               |
-|-------------------------|---------------------------|-------------------------|----------------------|
+| ----------------------- | ------------------------- | ----------------------- | -------------------- |
 | 500 certificates        | 52 s (105 ms each)        | 98 s (196 ms each)      | < 120 s              |
 | Idle memory             | 27 MB                     | 26 MB                   | < 80 MB              |
 | Peak memory (whole app) | 136 MB                    | 146 MB                  | < 256 MB             |

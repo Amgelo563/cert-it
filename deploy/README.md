@@ -1,35 +1,38 @@
 # 🚀 Deploying cert-it
 
 You need a Linux server with Docker (with Compose) and an nginx that already handles TLS for your domain. cert-it
-doesn't ship its own nginx.
+doesn't ship its own nginx. The app runs from the published image, `ghcr.io/amgelo563/cert-it`, so the server doesn't
+need the source code.
 
 ## What to change for your setup
 
-| Your setup                                                                                                                 | Files to change                                                                                            |
-| -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Every setup                                                                                                                | `config/config.yml`: `site.base_url`, `site.org_name` and `admin.email`                                    |
-| Data somewhere other than `/srv/cert-it`, another port than `3000`, another user than `1000:1000`, or another memory limit | `deploy/.env`: `CERT_IT_DIR`, `APP_PORT`, `APP_UID`/`APP_GID`, `APP_MEMORY`                                |
-| App on its own host (`https://certs.example.org`)                                                                          | `deploy/nginx/host.conf`: `server_name`, certificate paths, port and `/srv/cert-it`                        |
-| App under a path of an existing site (`https://example.org/certs`)                                                         | `deploy/nginx/path.conf`: `/certs` in every block and the port                                             |
-| nginx sends the PDFs (`files.serve: accel`, own host or same machine only)                                                 | `config/config.yml`: `files.serve: accel`. `deploy/.env`: `APP_GID` set to a group nginx's user belongs to |
+| Your setup                                                                                                                 | Files to change                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Every setup                                                                                                                | `config/config.yml`: `site.base_url`, `site.org_name` and `admin.email`                             |
+| Data somewhere other than `/srv/cert-it`, another port than `3000`, another user than `1000:1000`, or another memory limit | `.env`: `CERT_IT_DIR`, `APP_PORT`, `APP_UID`/`APP_GID`, `APP_MEMORY`                                |
+| App on its own host (`https://certs.example.org`)                                                                          | [`host.conf`](nginx/host.conf): `server_name`, certificate paths, port and `/srv/cert-it`           |
+| App under a path of an existing site (`https://example.org/certs`)                                                         | [`path.conf`](nginx/path.conf): `/certs` in every block and the port                                |
+| nginx sends the PDFs (`files.serve: accel`, own host or same machine only)                                                 | `config/config.yml`: `files.serve: accel`. `.env`: `APP_GID` set to a group nginx's user belongs to |
 
 Each file lists, at its top, what to replace in it.
 
-## 1. Get the code and create the app directory
+## 1. Create the app directory
 
-The image is built from the repository, so every `docker compose` command runs from the repository's `deploy/` folder.
+Everything lives in `/srv/cert-it`: the Compose file, the config and the data. Every `docker compose` command runs from
+there.
 
 ```bash
-git clone <repo-url> /opt/cert-it
 sudo mkdir -p /srv/cert-it/data /srv/cert-it/config
-sudo cp /opt/cert-it/config.example.yml /srv/cert-it/config/config.yml
-sudo chown -R 1000:1000 /srv/cert-it/data   # APP_UID:APP_GID
+cd /srv/cert-it
+sudo curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/Amgelo563/cert-it/main/deploy/docker-compose.yml
+sudo curl -fsSLo config/config.yml https://raw.githubusercontent.com/Amgelo563/cert-it/main/config.example.yml
+sudo chown -R 1000:1000 data   # APP_UID:APP_GID
 ```
 
-The container mounts the whole `/srv/cert-it/config/` folder read-only. It holds `config.yml` and, if you set up
-backups, `rclone.conf`.
+The container mounts the whole `config/` folder read-only. It holds `config.yml` and, if you set up backups,
+`rclone.conf`.
 
-If you need values other than the defaults (see the table above), create `/opt/cert-it/deploy/.env`:
+If you need values other than the defaults (see the table above), create `/srv/cert-it/.env`:
 
 ```bash
 CERT_IT_DIR=/srv/cert-it
@@ -37,7 +40,11 @@ APP_PORT=3000
 APP_UID=1000
 APP_GID=1000
 APP_MEMORY=256m
+CERT_IT_IMAGE=ghcr.io/amgelo563/cert-it:1
 ```
+
+`CERT_IT_IMAGE` defaults to the `1` tag, which follows the latest 1.x release. Pin it to a version such as
+`ghcr.io/amgelo563/cert-it:1.1.1` to update only when you choose.
 
 ## 2. Edit `config/config.yml`
 
@@ -55,14 +62,14 @@ The [`config.example.yml`](../config.example.yml) lists every option with its de
 branding (name, colors, logo, favicon, font and images), link previews (Open Graph and Discord), PDF delivery, upload
 limits, font catalog, rate limits and backups.
 
-To change a setting later, edit `config/config.yml` and run `docker compose restart` from `/opt/cert-it/deploy`. If the
+To change a setting later, edit `config/config.yml` and run `docker compose restart` from `/srv/cert-it`. If the
 file is invalid, the app stops at startup and `docker compose logs app` says what to fix.
 
 ## 3. Start the app
 
 ```bash
-cd /opt/cert-it/deploy
-docker compose up -d --build
+cd /srv/cert-it
+docker compose up -d
 docker compose logs app        # the first Admin's password is printed once, here
 curl http://127.0.0.1:3000/healthz
 ```
@@ -70,7 +77,17 @@ curl http://127.0.0.1:3000/healthz
 The app listens on `127.0.0.1:3000` (or `APP_PORT`) only. `/healthz` answers at the root even when `base_url` has a
 path.
 
-After changing `APP_UID` or `APP_GID`, or updating the code with `git pull`, run `docker compose up -d --build` again.
+If you change `APP_UID` or `APP_GID` later, give the data directory to the new user first
+(`sudo chown -R APP_UID:APP_GID /srv/cert-it/data`), or the app can't read its signing key and stops at startup.
+
+To update, pull the new image and recreate the container:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+To build the image from the source instead, run `docker build -t cert-it .` in a clone of the repository and set
+`CERT_IT_IMAGE=cert-it`.
 
 ## 4. Add the nginx config
 
@@ -82,7 +99,8 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ### Own host (eg `certs.example.org`)
 
-1. Copy `deploy/nginx/host.conf` into nginx's `conf.d/`.
+1. Download [`host.conf`](nginx/host.conf) into nginx's `conf.d/`, for example
+   `sudo curl -fsSLo /etc/nginx/conf.d/cert-it.conf https://raw.githubusercontent.com/Amgelo563/cert-it/main/deploy/nginx/host.conf`.
 2. Set `server_name`, the certificate paths and the port, as listed at the top of the file.
 3. Optionally, to let nginx send the PDFs, set `files.serve: accel`, check that the `_files` alias points at your
    `data/certificates/` folder, and add nginx's user to the group `APP_GID` so it can read that folder. Without it, keep
@@ -90,7 +108,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ### Path on an existing site (eg `example.org/certs/`)
 
-Paste the `location` blocks from `deploy/nginx/path.conf` into that site's `server { … }`, replacing `/certs` with your
+Paste the `location` blocks from [`path.conf`](nginx/path.conf) into that site's `server { … }`, replacing `/certs` with your
 path if it's different and setting the port. The second block gives the admin panel the CSP its template editor needs;
 it's only needed if the site sets its own CSP.
 
@@ -154,10 +172,10 @@ old backups and leaves any other files in the remote's folder alone.
        - 's3-crypt:' # or 's3:my-bucket/cert-it' unencrypted
    ```
 
-   The schedule uses the container's time zone, UTC by default. To use yours, set `TZ` in `deploy/.env` (for example
+   The schedule uses the container's time zone, UTC by default. To use yours, set `TZ` in `.env` (for example
    `TZ=America/Lima`).
 
-3. Restart with `docker compose restart` from `/opt/cert-it/deploy`. If rclone or a remote is missing, the app stops at
+3. Restart with `docker compose restart` from `/srv/cert-it`. If rclone or a remote is missing, the app stops at
    startup and the log says which.
 4. Take a first backup right away to check that it works:
 
@@ -176,7 +194,7 @@ and you need `rclone.conf` to get them back.
 
 These steps are the same on the old server or a new one. On a new server, first follow steps 1 to 4 with the same
 `config.yml` (in particular the same `site.base_url`) and `rclone.conf`, but don't start the app. Every command runs
-from `/opt/cert-it/deploy` and uses the app's image, which already has rclone, so you don't need to install anything on
+from `/srv/cert-it` and uses the app's image, which already has rclone, so you don't need to install anything on
 the server.
 
 1. Stop the app and set the current data directory aside. Delete it once the restored app works.

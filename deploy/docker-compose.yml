@@ -1,4 +1,4 @@
-# Start with: docker compose up -d --build
+# Start with: docker compose up -d
 #
 # Expects, under CERT_IT_DIR:
 #   config/config.yml   copied from config.example.yml
@@ -6,6 +6,7 @@
 #
 # Settings, from the environment or a .env file next to this one:
 #   CERT_IT_DIR       default /srv/cert-it
+#   CERT_IT_IMAGE     default ghcr.io/amgelo563/cert-it:1, the latest 1.x release
 #   APP_UID, APP_GID  user and group the app runs as, default 1000
 #   APP_PORT          loopback port for nginx, default 3000
 #   APP_MEMORY        memory limit, default 256m
@@ -14,12 +15,8 @@ name: cert-it
 
 services:
   app:
-    build:
-      context: ..
-      args:
-        APP_UID: ${APP_UID:-1000}
-        APP_GID: ${APP_GID:-1000}
-    image: cert-it:latest
+    image: ${CERT_IT_IMAGE:-ghcr.io/amgelo563/cert-it:1}
+    user: ${APP_UID:-1000}:${APP_GID:-1000}
     restart: unless-stopped
     init: true
     ports:
